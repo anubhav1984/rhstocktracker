@@ -745,3 +745,35 @@ def test_google_oauth_flask_routes(client):
         mock_clear.assert_called_once()
 
 
+def test_pathfinder_type_context_sheriff_challenge(tmp_path):
+    token_file = tmp_path / ".rh_device_token"
+    client = RobinhoodClient(device_token_file=str(token_file))
+
+    with patch("robinhood_client.requests.post") as mock_post, patch(
+        "robinhood_client.requests.get"
+    ) as mock_get:
+        mock_post.side_effect = [
+            _mock_response({"verification_workflow": {"id": "wf-tc"}}),
+            _mock_response({"id": "mach-tc"}),
+        ]
+        # Newer Robinhood Pathfinder format wraps context inside type_context
+        mock_get.return_value = _mock_response(
+            {
+                "type_context": {
+                    "context": {
+                        "sheriff_challenge": {
+                            "id": "chal-tc-1",
+                            "type": "prompt",
+                            "status": "issued",
+                        }
+                    }
+                }
+            }
+        )
+        res = client.login("user@example.com", "secret")
+        assert res["status"] == "mfa_required"
+        assert res["challenge_id"] == "chal-tc-1"
+        assert res["challenge_type"] == "prompt"
+
+
+

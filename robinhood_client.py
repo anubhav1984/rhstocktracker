@@ -184,8 +184,28 @@ class RobinhoodClient:
             "inquiries_url": self.inquiries_url,
         }
 
+    @staticmethod
+    def _extract_sheriff_challenge(data: Any) -> Optional[Dict[str, Any]]:
+        """Extract sheriff_challenge from either context or type_context.context."""
+        if not isinstance(data, dict):
+            return None
+        candidates = [
+            (data.get("context") or {}).get("sheriff_challenge")
+            if isinstance(data.get("context"), dict)
+            else None,
+            ((data.get("type_context") or {}).get("context") or {}).get("sheriff_challenge")
+            if isinstance(data.get("type_context"), dict)
+            and isinstance((data.get("type_context") or {}).get("context"), dict)
+            else None,
+            data.get("sheriff_challenge"),
+        ]
+        for candidate in candidates:
+            if isinstance(candidate, dict) and candidate.get("id"):
+                return candidate
+        return None
+
     def _retrieve_sheriff_challenge(self) -> Optional[Dict[str, Any]]:
-        """Poll GET {self.inquiries_url} up to 5 times until context.sheriff_challenge is present."""
+        """Poll GET {self.inquiries_url} up to 5 times until sheriff_challenge is present."""
         if not self.inquiries_url:
             return None
 
@@ -200,10 +220,21 @@ class RobinhoodClient:
                     data = resp.json()
                 except ValueError:
                     data = {}
-                context = data.get("context") or {}
-                sheriff_challenge = context.get("sheriff_challenge")
-                if sheriff_challenge and sheriff_challenge.get("id"):
+                sheriff_challenge = self._extract_sheriff_challenge(data)
+                if sheriff_challenge:
                     return sheriff_challenge
+                logger.warning(
+                    "Pathfinder inquiry attempt %d returned HTTP %s without sheriff_challenge (keys=%s)",
+                    attempt + 1,
+                    resp.status_code,
+                    list(data.keys()) if isinstance(data, dict) else type(data).__name__,
+                )
+            else:
+                logger.warning(
+                    "Pathfinder inquiry attempt %d failed with HTTP %s",
+                    attempt + 1,
+                    resp.status_code,
+                )
             if attempt < 4:
                 time.sleep(2)
         return None
@@ -230,8 +261,12 @@ class RobinhoodClient:
                 "message": f"Invalid MFA verification response (HTTP {resp.status_code}).",
             }
 
-        if c_data.get("status") != "validated":
+        nested_challenge = c_data.get("challenge") if isinstance(c_data.get("challenge"), dict) else {}
+        status = c_data.get("status") or nested_challenge.get("status")
+        if status != "validated":
             remaining = c_data.get("remaining_attempts")
+            if remaining is None:
+                remaining = nested_challenge.get("remaining_attempts")
             detail = c_data.get("detail") or "Invalid verification code."
             if remaining is not None:
                 detail = f"{detail} ({remaining} attempts remaining)"
@@ -331,9 +366,8 @@ class RobinhoodClient:
                 "message": f"Failed to trigger MFA fallback (HTTP {resp.status_code}).",
             }
 
-        context = data.get("context") or {}
-        sheriff_challenge = context.get("sheriff_challenge")
-        if not (sheriff_challenge and sheriff_challenge.get("id")):
+        sheriff_challenge = self._extract_sheriff_challenge(data)
+        if not sheriff_challenge:
             sheriff_challenge = self._retrieve_sheriff_challenge()
 
         if not sheriff_challenge or not sheriff_challenge.get("id"):
