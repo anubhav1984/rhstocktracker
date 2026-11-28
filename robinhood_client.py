@@ -223,11 +223,25 @@ class RobinhoodClient:
                 sheriff_challenge = self._extract_sheriff_challenge(data)
                 if sheriff_challenge:
                     return sheriff_challenge
+                ctx = data.get("context")
+                tctx = data.get("type_context")
+                ctx_keys = list(ctx.keys()) if isinstance(ctx, dict) else ctx
+                tctx_keys = list(tctx.keys()) if isinstance(tctx, dict) else tctx
+                tctx_inner = (
+                    list(tctx["context"].keys())
+                    if isinstance(tctx, dict) and isinstance(tctx.get("context"), dict)
+                    else None
+                )
                 logger.warning(
-                    "Pathfinder inquiry attempt %d returned HTTP %s without sheriff_challenge (keys=%s)",
+                    "Pathfinder inquiry attempt %d: page=%r type=%r state_name=%r context_keys=%r type_context_keys=%r type_context_inner=%r result=%r",
                     attempt + 1,
-                    resp.status_code,
-                    list(data.keys()) if isinstance(data, dict) else type(data).__name__,
+                    data.get("page"),
+                    data.get("type"),
+                    data.get("state_name"),
+                    ctx_keys,
+                    tctx_keys,
+                    tctx_inner,
+                    tctx.get("result") if isinstance(tctx, dict) else None,
                 )
             else:
                 logger.warning(
