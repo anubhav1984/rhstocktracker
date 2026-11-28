@@ -4,14 +4,27 @@ Local Flask web application that authenticates with Robinhood (supporting direct
 
 ## Setup
 
-1. **Create `.env`** from `.env.example`:
-   ```bash
-   cp .env.example .env
-   ```
-   Set `GOOGLE_SHEET_URL` to your Google Spreadsheet URL.
+### 1. Create `.env`
+```bash
+cp .env.example .env
+```
+Set `GOOGLE_SHEET_URL` to your Google Spreadsheet URL.
 
-2. **Add Google Service Account Credentials**:
-   Place your Google Service Account key at `credentials.json` in the project root and share your Google Sheet with the service account's `client_email` (Editor access).
+### 2. Connect Google Sheets (choose OAuth **or** Service Account)
+
+#### Option A: Google OAuth 2.0 (Sign in with Google)
+1. In [Google Cloud Console](https://console.cloud.google.com/), create or select a project and enable **Google Sheets API** and **Google Drive API**.
+2. Go to **APIs & Services → OAuth consent screen**, pick **External**, fill in the app name/email, and add your Google email under **Test users**.
+3. Go to **APIs & Services → Credentials → + Create Credentials → OAuth client ID** → choose **Web application**.
+4. Under **Authorized redirect URIs**, add:
+   - `http://127.0.0.1:5000/auth/google/callback`
+   - `http://localhost:5000/auth/google/callback`
+   *(If you run on a custom port like `PORT=5050`, add that port's callback URL too.)*
+5. Download the JSON file and save it as `client_secret.json` in the project root.
+6. Launch the app and click **Sign in with Google** in the dashboard. Your token is saved locally to `.google_token.json` and auto-refreshed automatically.
+
+#### Option B: Google Service Account (`credentials.json`)
+Place your Google Service Account key at `credentials.json` in the project root and share your Google Sheet with the service account's `client_email` (Editor access).
 
 ## Running Locally
 
@@ -22,7 +35,8 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Then open `http://localhost:5000` in your browser.
+Then open `http://127.0.0.1:5000` in your browser.
+*(On macOS, if AirPlay Receiver is using port 5000, run `PORT=5050 python app.py` instead.)*
 
 ## Running with Docker
 

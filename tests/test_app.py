@@ -652,3 +652,80 @@ def test_sheets_client_worksheet_fallback_and_batch_update(tmp_path):
             payload, value_input_option="USER_ENTERED"
         )
 
+
+def test_sheets_client_oauth_refresh_and_auth(tmp_path):
+    from sheets_client import SheetsClient
+
+    token_file = tmp_path / ".google_token.json"
+    token_file.write_text('{"token": "old"}', encoding="utf-8")
+
+    mock_creds = MagicMock()
+    mock_creds.expired = True
+    mock_creds.refresh_token = "refresh_123"
+    mock_creds.valid = True
+    mock_creds.to_json.return_value = '{"token": "refreshed", "refresh_token": "refresh_123"}'
+
+    mock_spreadsheet = MagicMock()
+    mock_gc = MagicMock()
+    mock_gc.open_by_url.return_value = mock_spreadsheet
+
+    with patch(
+        "sheets_client.OAuthCredentials.from_authorized_user_file",
+        return_value=mock_creds,
+    ), patch("sheets_client.gspread.authorize", return_value=mock_gc) as mock_auth:
+        sc = SheetsClient(
+            credentials_path=str(tmp_path / "missing_service_account.json"),
+            sheet_url="https://docs.google.com/spreadsheets/d/abc/edit",
+            token_path=str(token_file),
+        )
+        assert sc.spreadsheet is mock_spreadsheet
+        mock_creds.refresh.assert_called_once()
+        mock_auth.assert_called_once_with(mock_creds)
+        assert '"refreshed"' in token_file.read_text(encoding="utf-8")
+
+
+def test_google_oauth_flask_routes(client):
+    mock_flow = MagicMock()
+    mock_flow.authorization_url.return_value = (
+        "https://accounts.google.com/o/oauth2/auth?state=state123",
+        "state123",
+    )
+    mock_flow.code_verifier = "pkce_verifier_1"
+    mock_flow.credentials = MagicMock()
+
+    # 1. Start OAuth login -> stores state & verifier in session and redirects to Google
+    with patch.object(flask_app_module, "build_oauth_flow", return_value=mock_flow):
+        login_res = client.get("/auth/google/login")
+        assert login_res.status_code == 302
+        assert "accounts.google.com" in login_res.headers["Location"]
+
+    # 2. Invalid state rejected cleanly
+    bad_cb = client.get("/auth/google/callback?state=wrong_state&code=abc")
+    assert bad_cb.status_code == 302
+    assert "google_auth=error" in bad_cb.headers["Location"]
+
+    # 3. Valid state callback fetches token & saves credentials
+    with patch.object(flask_app_module, "build_oauth_flow", return_value=mock_flow), patch.object(
+        flask_app_module, "save_oauth_credentials"
+    ) as mock_save:
+        # Re-seed session state via /auth/google/login
+        client.get("/auth/google/login")
+        cb_res = client.get("/auth/google/callback?state=state123&code=auth_code_99")
+        assert cb_res.status_code == 302
+        assert "google_auth=success" in cb_res.headers["Location"]
+        mock_flow.fetch_token.assert_called_once()
+        mock_save.assert_called_once_with(mock_flow.credentials)
+
+    # 4. Disconnect endpoint removes OAuth token (requires CSRF)
+    csrf_token = client.get("/api/csrf-token").get_json()["csrf_token"]
+    with patch.object(flask_app_module, "clear_oauth_token") as mock_clear:
+        disc_res = client.post(
+            "/api/google/disconnect",
+            json={},
+            headers={"X-CSRFToken": csrf_token},
+        )
+        assert disc_res.status_code == 200
+        assert disc_res.get_json() == {"status": "success"}
+        mock_clear.assert_called_once()
+
+

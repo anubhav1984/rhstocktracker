@@ -19,6 +19,12 @@
     const configWarning = document.getElementById("config-warning");
     const globalAlert = document.getElementById("global-alert");
 
+    const googleAuthBar = document.getElementById("google-auth-bar");
+    const googleAuthTitle = document.getElementById("google-auth-title");
+    const googleAuthDesc = document.getElementById("google-auth-desc");
+    const googleConnectBtn = document.getElementById("google-connect-btn");
+    const googleDisconnectBtn = document.getElementById("google-disconnect-btn");
+
     const loginSection = document.getElementById("login-section");
     const mfaSection = document.getElementById("mfa-section");
     const syncSection = document.getElementById("sync-section");
@@ -130,6 +136,32 @@
         return { ok: res.ok, status: res.status, data };
     }
 
+    function updateGoogleAuthUi(data) {
+        const mode = data.google_auth_mode || "none";
+        googleConnectBtn.classList.add("hidden");
+        googleDisconnectBtn.classList.add("hidden");
+
+        if (mode === "oauth") {
+            googleAuthBar.classList.remove("hidden");
+            googleAuthTitle.textContent = "Google Sheets Connected";
+            googleAuthDesc.textContent = "Authenticated via Google OAuth";
+            googleDisconnectBtn.classList.remove("hidden");
+        } else if (mode === "oauth_unauthenticated" || (mode === "service_account" && data.has_oauth_client_secret)) {
+            googleAuthBar.classList.remove("hidden");
+            googleAuthTitle.textContent =
+                mode === "service_account"
+                    ? "Google Sheets (Service Account)"
+                    : "Connect Google Sheets";
+            googleAuthDesc.textContent =
+                mode === "service_account"
+                    ? "Or sign in with your Google account via OAuth"
+                    : "Sign in with Google OAuth to authorize sheet updates";
+            googleConnectBtn.classList.remove("hidden");
+        } else {
+            googleAuthBar.classList.add("hidden");
+        }
+    }
+
     async function checkStatus() {
         try {
             const res = await fetch("/api/status", { credentials: "same-origin" });
@@ -139,18 +171,24 @@
                 excludeTextarea.value = data.default_exclude_tickers.join(", ");
             }
 
+            updateGoogleAuthUi(data);
+
             systemReady = Boolean(data.ready);
             if (systemReady) {
+                const modeLabel =
+                    data.google_auth_mode === "oauth"
+                        ? "Google OAuth"
+                        : "Service Account";
                 statusPill.className = "status-pill status-ready";
                 statusText.textContent = "System Ready";
-                statusPill.title = "Google Sheets URL and Service Account credentials detected.";
+                statusPill.title = `Google Sheets URL and ${modeLabel} credentials ready.`;
                 configWarning.classList.add("hidden");
             } else {
                 statusPill.className = "status-pill status-missing";
                 statusText.textContent = "Missing Configuration";
                 const missingList = (data.missing || []).join(" & ");
                 statusPill.title = `Missing: ${missingList}`;
-                configWarning.textContent = `Missing required configuration: ${missingList}. Add them to the project root before syncing.`;
+                configWarning.textContent = `Missing required configuration: ${missingList}.`;
                 configWarning.classList.remove("hidden");
             }
 
@@ -421,6 +459,39 @@
         }
     });
 
+    googleDisconnectBtn.addEventListener("click", async () => {
+        clearAlert();
+        googleDisconnectBtn.disabled = true;
+        try {
+            const { ok, data } = await postJson("/api/google/disconnect", {});
+            if (ok && data.status === "success") {
+                showAlert("Disconnected Google OAuth account.", "success");
+                await checkStatus();
+            } else {
+                showAlert(data.message || "Failed to disconnect Google account.");
+            }
+        } catch (err) {
+            showAlert("Network error disconnecting Google account.");
+        } finally {
+            googleDisconnectBtn.disabled = false;
+        }
+    });
+
+    function handleOAuthRedirectParams() {
+        const params = new URLSearchParams(window.location.search);
+        const authStatus = params.get("google_auth");
+        const authMessage = params.get("message");
+        if (!authStatus) {
+            return;
+        }
+        if (authStatus === "success") {
+            showAlert("Google Sheets connected successfully via OAuth!", "success");
+        } else if (authStatus === "error") {
+            showAlert(authMessage || "Google OAuth sign-in failed.", "error");
+        }
+        window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
     // Initialize
     (async () => {
         if (!excludeTextarea.value.trim()) {
@@ -428,5 +499,6 @@
         }
         await fetchCsrfToken();
         await checkStatus();
+        handleOAuthRedirectParams();
     })();
 })();

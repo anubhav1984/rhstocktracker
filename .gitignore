@@ -1,5 +1,7 @@
 .env
 credentials.json
+client_secret.json
+.google_token.json
 .rh_device_token
 __pycache__/
 *.py[cod]

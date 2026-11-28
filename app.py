@@ -4,12 +4,18 @@ from typing import Any, Dict, List
 
 import requests
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request, session
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from flask_wtf.csrf import CSRFError, CSRFProtect, generate_csrf
 
 from main import DEFAULT_EXCLUDE_TICKERS, reconcile_portfolio
 from robinhood_client import RobinhoodClient
-from sheets_client import DEFAULT_CREDENTIALS_PATH, SheetsClient
+from sheets_client import (
+    SheetsClient,
+    build_oauth_flow,
+    clear_oauth_token,
+    get_google_auth_status,
+    save_oauth_credentials,
+)
 
 load_dotenv()
 
@@ -40,20 +46,34 @@ def handle_csrf_error(exc: CSRFError):
     )
 
 
+def _allow_local_oauth_http() -> None:
+    """Allow OAuth 2.0 over plain HTTP only for local loopback development."""
+    host_only = (request.host or "").split(":")[0].lower()
+    if not request.is_secure and host_only in ("localhost", "127.0.0.1"):
+        os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
+    os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = "1"
+
+
 def _check_system_config() -> Dict[str, Any]:
     sheet_url = (os.getenv("GOOGLE_SHEET_URL") or "").strip()
     has_sheet_url = bool(sheet_url)
-    has_credentials = os.path.isfile(DEFAULT_CREDENTIALS_PATH)
+    google_auth = get_google_auth_status()
+    google_connected = google_auth["google_connected"]
+
     missing: List[str] = []
     if not has_sheet_url:
         missing.append("GOOGLE_SHEET_URL in .env")
-    if not has_credentials:
-        missing.append("credentials.json")
+    if not google_connected:
+        if google_auth["has_oauth_client_secret"]:
+            missing.append("Google OAuth sign-in")
+        else:
+            missing.append("client_secret.json (OAuth) or credentials.json (Service Account)")
 
     return {
-        "ready": has_sheet_url and has_credentials,
+        "ready": has_sheet_url and google_connected,
         "has_sheet_url": has_sheet_url,
-        "has_credentials": has_credentials,
+        "has_credentials": google_connected,
+        **google_auth,
         "missing": missing,
     }
 
@@ -445,7 +465,80 @@ def api_sync():
         return jsonify({"status": "error", "message": str(exc)}), 500
 
 
+@app.route("/auth/google/login", methods=["GET"])
+def google_oauth_login():
+    _allow_local_oauth_http()
+    redirect_uri = url_for("google_oauth_callback", _external=True)
+    try:
+        flow = build_oauth_flow(redirect_uri=redirect_uri)
+        authorization_url, state = flow.authorization_url(
+            access_type="offline",
+            include_granted_scopes="true",
+            prompt="consent",
+        )
+    except FileNotFoundError as exc:
+        return redirect(url_for("index", google_auth="error", message=str(exc)))
+    except Exception as exc:
+        logger.exception("Failed to start Google OAuth flow")
+        return redirect(
+            url_for("index", google_auth="error", message=f"Google OAuth error: {exc}")
+        )
+
+    session["google_oauth_state"] = state
+    if getattr(flow, "code_verifier", None):
+        session["google_oauth_code_verifier"] = flow.code_verifier
+    return redirect(authorization_url)
+
+
+@app.route("/auth/google/callback", methods=["GET"])
+def google_oauth_callback():
+    _allow_local_oauth_http()
+    error = request.args.get("error")
+    if error:
+        return redirect(
+            url_for("index", google_auth="error", message=f"Google authorization denied: {error}")
+        )
+
+    expected_state = session.pop("google_oauth_state", None)
+    received_state = request.args.get("state")
+    if not expected_state or received_state != expected_state:
+        return redirect(
+            url_for(
+                "index",
+                google_auth="error",
+                message="Invalid OAuth state parameter. Please try connecting Google Sheets again.",
+            )
+        )
+
+    redirect_uri = url_for("google_oauth_callback", _external=True)
+    try:
+        flow = build_oauth_flow(redirect_uri=redirect_uri, state=expected_state)
+        code_verifier = session.pop("google_oauth_code_verifier", None)
+        if code_verifier:
+            flow.code_verifier = code_verifier
+        flow.fetch_token(authorization_response=request.url)
+        save_oauth_credentials(flow.credentials)
+    except Exception as exc:
+        logger.exception("Google OAuth callback failed")
+        return redirect(
+            url_for("index", google_auth="error", message=f"Failed to complete Google sign-in: {exc}")
+        )
+
+    return redirect(url_for("index", google_auth="success"))
+
+
+@app.route("/api/google/disconnect", methods=["POST"])
+def api_google_disconnect():
+    try:
+        clear_oauth_token()
+        return jsonify({"status": "success"})
+    except OSError as exc:
+        logger.exception("Failed removing Google OAuth token")
+        return jsonify({"status": "error", "message": str(exc)}), 500
+
+
 if __name__ == "__main__":
     use_https = os.getenv("USE_HTTPS", "false").lower() == "true"
     ssl_context = "adhoc" if use_https else None
-    app.run(host="0.0.0.0", port=5000, debug=False, ssl_context=ssl_context)
+    port = int(os.getenv("PORT", "5000"))
+    app.run(host="0.0.0.0", port=port, debug=False, ssl_context=ssl_context)
