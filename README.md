@@ -4,11 +4,12 @@ Local Flask web application that authenticates with Robinhood (supporting direct
 
 ## Setup
 
-### 1. Create `.env`
+### 1. (Optional) Create `.env`
+You can paste your **Google Sheet URL** directly inside the web dashboard (it is remembered in your browser). If you prefer to pre-fill it from disk, optionally copy `.env.example`:
 ```bash
 cp .env.example .env
 ```
-Set `GOOGLE_SHEET_URL` to your Google Spreadsheet URL.
+and set `GOOGLE_SHEET_URL`.
 
 ### 2. Connect Google Sheets (choose OAuth **or** Service Account)
 

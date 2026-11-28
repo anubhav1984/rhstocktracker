@@ -61,8 +61,6 @@ def _check_system_config() -> Dict[str, Any]:
     google_connected = google_auth["google_connected"]
 
     missing: List[str] = []
-    if not has_sheet_url:
-        missing.append("GOOGLE_SHEET_URL in .env")
     if not google_connected:
         if google_auth["has_oauth_client_secret"]:
             missing.append("Google OAuth sign-in")
@@ -70,8 +68,9 @@ def _check_system_config() -> Dict[str, Any]:
             missing.append("client_secret.json (OAuth) or credentials.json (Service Account)")
 
     return {
-        "ready": has_sheet_url and google_connected,
+        "ready": google_connected,
         "has_sheet_url": has_sheet_url,
+        "default_sheet_url": sheet_url,
         "has_credentials": google_connected,
         **google_auth,
         "missing": missing,
@@ -81,9 +80,11 @@ def _check_system_config() -> Dict[str, Any]:
 @app.route("/", methods=["GET"])
 def index():
     default_excludes_str = ", ".join(DEFAULT_EXCLUDE_TICKERS)
+    default_sheet_url = (os.getenv("GOOGLE_SHEET_URL") or "").strip()
     return render_template(
         "index.html",
         default_exclude_tickers=default_excludes_str,
+        default_sheet_url=default_sheet_url,
     )
 
 
@@ -419,6 +420,18 @@ def api_sync():
         )
 
     data = request.get_json(silent=True) or {}
+    sheet_url = (data.get("sheet_url") or os.getenv("GOOGLE_SHEET_URL") or "").strip()
+    if not sheet_url:
+        return (
+            jsonify(
+                {
+                    "status": "error",
+                    "message": "Please enter your Google Sheet URL before syncing.",
+                }
+            ),
+            400,
+        )
+
     account_number = (data.get("account_number") or "").strip() or None
     worksheet_name = (data.get("worksheet_name") or "").strip() or None
     raw_excludes = data.get("exclude_tickers")
@@ -434,7 +447,7 @@ def api_sync():
 
     try:
         rh_client = RobinhoodClient(session_token=access_token)
-        sheets_client = SheetsClient()
+        sheets_client = SheetsClient(sheet_url=sheet_url)
         summary = reconcile_portfolio(
             rh_client=rh_client,
             sheets_client=sheets_client,

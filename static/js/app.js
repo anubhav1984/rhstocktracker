@@ -45,6 +45,7 @@
 
     const syncForm = document.getElementById("sync-form");
     const accountSelect = document.getElementById("rh-account-select");
+    const sheetUrlInput = document.getElementById("google-sheet-url");
     const worksheetInput = document.getElementById("worksheet-name");
     const excludeTextarea = document.getElementById("exclude-tickers");
     const applyDefaultBtn = document.getElementById("apply-default-btn");
@@ -413,14 +414,35 @@
 
     confirmCheckbox.addEventListener("change", updateSyncButtonState);
 
+    sheetUrlInput.addEventListener("input", () => {
+        try {
+            localStorage.setItem("rh_google_sheet_url", sheetUrlInput.value.trim());
+        } catch (_) {
+            // Ignore storage errors in private browsing
+        }
+    });
+
     syncForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         clearAlert();
         syncResult.classList.add("hidden");
 
+        const sheetUrl = sheetUrlInput.value.trim();
+        if (!sheetUrl) {
+            showAlert("Please enter your Google Sheet URL before syncing.");
+            sheetUrlInput.focus();
+            return;
+        }
+
         if (!confirmCheckbox.checked) {
             showAlert("Please confirm the list of excluded stocks before syncing.");
             return;
+        }
+
+        try {
+            localStorage.setItem("rh_google_sheet_url", sheetUrl);
+        } catch (_) {
+            // Ignore storage errors
         }
 
         const excludeList = excludeTextarea.value
@@ -431,6 +453,7 @@
         setButtonLoading(syncBtn, true, "Syncing Portfolio...");
         try {
             const { ok, status, data } = await postJson("/api/sync", {
+                sheet_url: sheetUrl,
                 account_number: accountSelect.value,
                 worksheet_name: worksheetInput.value.trim(),
                 exclude_tickers: excludeList
@@ -496,6 +519,16 @@
     (async () => {
         if (!excludeTextarea.value.trim()) {
             excludeTextarea.value = DEFAULT_EXCLUDE_TICKERS.join(", ");
+        }
+        if (!sheetUrlInput.value.trim()) {
+            try {
+                const savedUrl = localStorage.getItem("rh_google_sheet_url");
+                if (savedUrl) {
+                    sheetUrlInput.value = savedUrl;
+                }
+            } catch (_) {
+                // Ignore storage errors
+            }
         }
         await fetchCsrfToken();
         await checkStatus();

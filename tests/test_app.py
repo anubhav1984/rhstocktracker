@@ -515,19 +515,35 @@ def test_index_and_status_and_csrf_protection(client):
     with patch.object(
         flask_app_module,
         "_check_system_config",
-        return_value={"ready": True, "has_sheet_url": True, "has_credentials": True, "missing": []},
-    ), patch.object(flask_app_module, "SheetsClient"), patch.object(
+        return_value={"ready": True, "has_sheet_url": False, "has_credentials": True, "missing": []},
+    ), patch.object(flask_app_module, "SheetsClient") as mock_sheets_cls, patch.object(
         flask_app_module,
         "reconcile_portfolio",
         return_value={"worksheet": "testing-agent", "updated_holdings": 2},
     ):
-        sync_res = client.post(
+        # Missing sheet_url returns 400 when GOOGLE_SHEET_URL env is unset
+        missing_url_res = client.post(
             "/api/sync",
             json={"account_number": "111", "worksheet_name": "", "exclude_tickers": ["AAPL"]},
             headers=headers,
         )
+        assert missing_url_res.status_code == 400
+
+        # Providing sheet_url directly in JSON body works without .env
+        sheet_url = "https://docs.google.com/spreadsheets/d/test123/edit"
+        sync_res = client.post(
+            "/api/sync",
+            json={
+                "sheet_url": sheet_url,
+                "account_number": "111",
+                "worksheet_name": "",
+                "exclude_tickers": ["AAPL"],
+            },
+            headers=headers,
+        )
         assert sync_res.status_code == 200
         assert sync_res.get_json()["summary"]["updated_holdings"] == 2
+        mock_sheets_cls.assert_called_once_with(sheet_url=sheet_url)
 
 
 def test_push_poll_validated_and_global_recent_sells(tmp_path):
