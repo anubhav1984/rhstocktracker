@@ -165,11 +165,13 @@ class RobinhoodClient:
             }
 
         self.inquiries_url = f"{API_BASE}/pathfinder/inquiries/{machine_id}/user_view/"
+        self._last_pathfinder_error: Optional[str] = None
         challenge = self._retrieve_sheriff_challenge()
         if not challenge:
             return {
                 "status": "error",
-                "message": "Timed out waiting for Robinhood MFA challenge.",
+                "message": self._last_pathfinder_error
+                or "Timed out waiting for Robinhood MFA challenge.",
             }
 
         self.challenge_id = challenge.get("id")
@@ -209,6 +211,8 @@ class RobinhoodClient:
         if not self.inquiries_url:
             return None
 
+        self._last_pathfinder_error = None
+
         for attempt in range(5):
             resp = requests.get(
                 self.inquiries_url,
@@ -223,6 +227,8 @@ class RobinhoodClient:
                 sheriff_challenge = self._extract_sheriff_challenge(data)
                 if sheriff_challenge:
                     return sheriff_challenge
+
+                page = data.get("page")
                 ctx = data.get("context")
                 tctx = data.get("type_context")
                 ctx_keys = list(ctx.keys()) if isinstance(ctx, dict) else ctx
@@ -235,7 +241,7 @@ class RobinhoodClient:
                 logger.warning(
                     "Pathfinder inquiry attempt %d: page=%r type=%r state_name=%r context_keys=%r type_context_keys=%r type_context_inner=%r result=%r",
                     attempt + 1,
-                    data.get("page"),
+                    page,
                     data.get("type"),
                     data.get("state_name"),
                     ctx_keys,
@@ -243,6 +249,17 @@ class RobinhoodClient:
                     tctx_inner,
                     tctx.get("result") if isinstance(tctx, dict) else None,
                 )
+
+                if page == "IdentityVerificationInitiatePage" or (
+                    isinstance(ctx, dict) and "document_request_ids" in ctx
+                ):
+                    self._last_pathfinder_error = (
+                        "Robinhood is requesting identity/document verification "
+                        "(IdentityVerificationInitiatePage) instead of SMS/push MFA. "
+                        "Open the official Robinhood app or robinhood.com to resolve "
+                        "any security prompt on your account, then try again."
+                    )
+                    return None
             else:
                 logger.warning(
                     "Pathfinder inquiry attempt %d failed with HTTP %s",

@@ -776,4 +776,32 @@ def test_pathfinder_type_context_sheriff_challenge(tmp_path):
         assert res["challenge_type"] == "prompt"
 
 
+def test_pathfinder_identity_verification_error(tmp_path):
+    token_file = tmp_path / ".rh_device_token"
+    client = RobinhoodClient(device_token_file=str(token_file))
+
+    with patch("robinhood_client.requests.post") as mock_post, patch(
+        "robinhood_client.requests.get"
+    ) as mock_get, patch("robinhood_client.time.sleep") as mock_sleep:
+        mock_post.side_effect = [
+            _mock_response({"verification_workflow": {"id": "wf-idv"}}),
+            _mock_response({"id": "mach-idv"}),
+        ]
+        mock_get.return_value = _mock_response(
+            {
+                "page": "IdentityVerificationInitiatePage",
+                "type": "page",
+                "state_name": "IdentityVerificationInitiatePage",
+                "context": {"document_request_ids": ["doc-1"]},
+                "type_context": {"page": "IdentityVerificationInitiatePage", "context": {"document_request_ids": ["doc-1"]}},
+            }
+        )
+        res = client.login("user@example.com", "secret")
+        assert res["status"] == "error"
+        assert "IdentityVerificationInitiatePage" in res["message"]
+        # Fails fast without sleeping/retrying 5 times
+        mock_sleep.assert_not_called()
+
+
+
 
