@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Robinhood Portfolio Updater</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+    <!-- Animated Blurred Background Blobs -->
+    <div class="bg-blobs" aria-hidden="true">
+        <div class="blob blob-1"></div>
+        <div class="blob blob-2"></div>
+        <div class="blob blob-3"></div>
+    </div>
+
+    <main class="container">
+        <section class="glass-card">
+            <!-- Header & Status Pill -->
+            <header class="card-header">
+                <div class="brand">
+                    <div class="brand-icon" aria-hidden="true">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline>
+                            <polyline points="16 7 22 7 22 13"></polyline>
+                        </svg>
+                    </div>
+                    <div>
+                        <h1>Robinhood Portfolio Updater</h1>
+                        <p class="subtitle">Non-destructive Google Sheets reconciliation</p>
+                    </div>
+                </div>
+
+                <div id="status-pill" class="status-pill status-loading" title="Checking system configuration...">
+                    <span class="status-dot"></span>
+                    <span id="status-text">Checking...</span>
+                </div>
+            </header>
+
+            <div id="config-warning" class="banner banner-warning hidden" role="alert"></div>
+            <div id="global-alert" class="banner hidden" role="alert"></div>
+
+            <!-- 1. Login Section -->
+            <section id="login-section" class="view-section">
+                <div class="section-heading">
+                    <h2>Sign in to Robinhood</h2>
+                    <p>Credentials are used only for this session and never saved to disk.</p>
+                </div>
+
+                <form id="login-form" class="form-stack" autocomplete="on">
+                    <div class="form-group">
+                        <label for="rh-username">Email / Username</label>
+                        <input
+                            type="email"
+                            id="rh-username"
+                            name="username"
+                            placeholder="you@example.com"
+                            autocomplete="username"
+                            required
+                        />
+                    </div>
+
+                    <div class="form-group">
+                        <label for="rh-password">Password</label>
+                        <input
+                            type="password"
+                            id="rh-password"
+                            name="password"
+                            placeholder="Enter your Robinhood password"
+                            autocomplete="current-password"
+                            required
+                        />
+                    </div>
+
+                    <button type="submit" id="login-btn" class="btn btn-primary">
+                        <span class="btn-label">Continue to Robinhood</span>
+                        <span class="spinner hidden" aria-hidden="true"></span>
+                    </button>
+                </form>
+            </section>
+
+            <!-- 2. MFA Section -->
+            <section id="mfa-section" class="view-section hidden">
+                <div class="section-heading">
+                    <h2>Two-Factor Verification</h2>
+                    <p id="mfa-subtitle">Complete verification to authorize your session.</p>
+                </div>
+
+                <!-- Push Approval Mode -->
+                <div id="mfa-prompt-mode" class="mfa-mode hidden">
+                    <div class="push-indicator">
+                        <div class="push-ring"></div>
+                        <div class="push-core">
+                            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+                                <line x1="12" y1="18" x2="12.01" y2="18"></line>
+                            </svg>
+                        </div>
+                    </div>
+                    <p class="push-status-text">Waiting for approval in your Robinhood mobile app...</p>
+                    <p class="push-hint">Checking automatically every 3 seconds.</p>
+
+                    <button type="button" id="mfa-fallback-btn" class="btn btn-secondary">
+                        <span class="btn-label">Send SMS instead</span>
+                        <span class="spinner hidden" aria-hidden="true"></span>
+                    </button>
+                </div>
+
+                <!-- SMS / Email Code Mode -->
+                <div id="mfa-code-mode" class="mfa-mode hidden">
+                    <form id="mfa-form" class="form-stack">
+                        <div class="form-group">
+                            <label for="mfa-code">6-Digit Verification Code</label>
+                            <input
+                                type="text"
+                                id="mfa-code"
+                                name="code"
+                                inputmode="numeric"
+                                autocomplete="one-time-code"
+                                maxlength="8"
+                                placeholder="000000"
+                                class="code-input"
+                                required
+                            />
+                        </div>
+
+                        <button type="submit" id="mfa-verify-btn" class="btn btn-primary">
+                            <span class="btn-label">Verify Code</span>
+                            <span class="spinner hidden" aria-hidden="true"></span>
+                        </button>
+                    </form>
+                </div>
+
+                <button type="button" id="mfa-back-btn" class="btn-link">
+                    &larr; Back to login
+                </button>
+            </section>
+
+            <!-- 3. Sync Section -->
+            <section id="sync-section" class="view-section hidden">
+                <div class="section-heading">
+                    <h2>Sync Portfolio to Google Sheets</h2>
+                    <p>Select your brokerage account and verify excluded tickers before syncing.</p>
+                </div>
+
+                <form id="sync-form" class="form-stack">
+                    <div class="form-group">
+                        <label for="rh-account-select">Robinhood Investment Account</label>
+                        <div class="select-wrapper">
+                            <select id="rh-account-select" name="account_number" required>
+                                <option value="">Loading accounts...</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="worksheet-name">Worksheet Name <span class="label-optional">(optional)</span></label>
+                        <input
+                            type="text"
+                            id="worksheet-name"
+                            name="worksheet_name"
+                            placeholder="Worksheet Name (default: testing-agent)"
+                        />
+                    </div>
+
+                    <div class="form-group">
+                        <div class="label-row">
+                            <label for="exclude-tickers">Excluded Stocks (Avoid List)</label>
+                            <button type="button" id="apply-default-btn" class="btn-chip">
+                                Apply Default
+                            </button>
+                        </div>
+                        <textarea
+                            id="exclude-tickers"
+                            name="exclude_tickers"
+                            rows="4"
+                            spellcheck="false"
+                        >{{ default_exclude_tickers }}</textarea>
+                        <span class="field-hint">Comma-separated tickers that will never be modified, added, or marked as sold.</span>
+                    </div>
+
+                    <label class="checkbox-row" for="confirm-excludes">
+                        <input type="checkbox" id="confirm-excludes" />
+                        <span>I confirm the list of excluded stocks above</span>
+                    </label>
+
+                    <button type="submit" id="sync-btn" class="btn btn-sync" disabled>
+                        <span class="btn-label">Start Full Sync</span>
+                        <span class="spinner hidden" aria-hidden="true"></span>
+                    </button>
+                </form>
+
+                <!-- Result Banner -->
+                <div id="sync-result" class="result-banner hidden" role="status"></div>
+            </section>
+        </section>
+    </main>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

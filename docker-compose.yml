@@ -1,0 +1,11 @@
+services:
+  rhstocktracker:
+    build: .
+    container_name: robinhood-portfolio-updater
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./.env:/app/.env:ro
+      - ./credentials.json:/app/credentials.json:ro
+      - ./.rh_device_token:/app/.rh_device_token
+    restart: unless-stopped
