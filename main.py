@@ -8,10 +8,6 @@ from sheets_client import SheetsClient
 logger = logging.getLogger(__name__)
 
 DEFAULT_EXCLUDE_TICKERS: List[str] = [
-    "AAPL", "ALK", "BABA", "BAC", "BIDU", "BRZE", "CCL", "CENN",
-    "DAL", "GRPN", "HOOD", "KGC", "KTTA", "META", "NAK", "NIO",
-    "PLUG", "RCL", "SNDL", "VUZI", "XPEV", "WBA^",
-    "MCD", "CVNA", "PSP", "CSAI", "VWAV", "MSFT",
 ]
 
 
